@@ -7,7 +7,7 @@ description: >
   当用户要求"生成视频""做宣传片""HTML转视频""带配音的视频""制作演示视频"、
   "用 HyperFrames""agent video""视频制作""配音视频""视频字幕"时触发。
   也适用于用户要求将已有的 Agent 输出（状态屏、报告、幻灯片）转成视频的场景。
-default-enabled: false
+default-enabled: true
 ---
 
 # Agent Video Production
@@ -17,6 +17,75 @@ default-enabled: false
 核心理念：Agent 已经会写 HTML，HTML 就是视频的源码。HyperFrames 负责逐帧渲染，
 TTS 负责语音合成，两者通过时间轴精确对齐。
 
+## 环境配置（所有硬依赖集中声明）
+
+以下是本技能正常运行所需的全部外部服务地址、文件路径和固定参数。
+**新 Agent 读到这里就应该能独立工作，不需要猜测任何值。**
+
+### TTS 服务
+
+| 项目 | 值 |
+|------|-----|
+| API 地址 | `http://100.70.149.123:5270` |
+| 模型名 | `dots.tts-soar` |
+| API 路径 | `POST /v1/audio/speech` |
+| 协议 | OpenAI 兼容（无需 API Key） |
+| 返回格式 | WAV 音频二进制流 |
+
+**重要**：`100.70.149.123` 是 Mac Studio 的 Tailscale IP，HanaAgent 在本地执行时此地址可达。不要用 `localhost` 或 `127.0.0.1`。不要猜测端口，固定是 `5270`。
+
+### 声音克隆
+
+| 项目 | 值 |
+|------|-----|
+| 参考音频（克隆用 WAV） | `~/.hanako/skills/agent-video-production/assets/reference.wav` |
+| 参考音频（原始录音 m4a） | `~/.hanako/skills/agent-video-production/assets/reference-voice.m4a` |
+| 转写文本 | `我叫葛文浩很高兴认识你我正在使用语音克隆技术测试声音合成效果` |
+| language 参数 | `"ZH"` |
+| prompt_audio 传入方式 | base64 编码整个 WAV 文件内容 |
+
+### 音频处理固定参数
+
+| 项目 | 值 |
+|------|-----|
+| 音量放大倍数 | `2.5`（从原始克隆音频放大，不要二次放大） |
+| 句间静音间隔 | `0.4` 秒 |
+| 段间静音间隔 | `1.5` 秒 |
+| 静音生成格式 | `ffmpeg -f lavfi -i anullsrc=r=48000:cl=mono -t <秒数> -acodec pcm_s16le` |
+
+### HyperFrames
+
+| 项目 | 值 |
+|------|-----|
+| 插件项目目录 | `~/.hanako/plugin-data/hanako-hyperframes/projects/` |
+| CLI 命令 | `npx hyperframes render --output <path>.mp4` |
+| 画面尺寸 | 1920×1080 |
+| 帧率 | 30fps |
+
+### 插件工具
+
+插件 `hanako-hyperframes` 提供三个 Agent 工具：
+- `create-project`：创建项目
+- `lint-project`：lint 检查
+- `render-project`：渲染输出
+
+如果插件未安装或未启用，回退到 CLI 直出模式（`npx hyperframes` 命令）。
+
+### 字体
+
+| 项目 | 值 |
+|------|-----|
+| em 强调字体 | 更纱黑体 SC Italic（本地 woff2 嵌入，不用 Google Fonts） |
+| 字形特点 | 比例协调，不使用得意黑（窄体，与正文混排违和） |
+
+### 自检清单
+
+开始流程前，先验证 TTS 可达：
+```bash
+curl -s -m 5 http://100.70.149.123:5270/v1/models
+```
+应返回 JSON 模型列表。如果无响应，说明 dots.tts 未运行，需要先启动。
+
 ## 前置依赖
 
 | 依赖 | 版本要求 | 检查命令 |
@@ -25,10 +94,9 @@ TTS 负责语音合成，两者通过时间轴精确对齐。
 | FFmpeg | 任意新版 | `ffmpeg -version` |
 | HyperFrames CLI | 最新 | `npx hyperframes --version` |
 | hanako-hyperframes 插件 | 0.3.0+ | 检查 `~/.hanako/plugins/hanako-hyperframes/manifest.json` |
+| dots.tts-soar | 运行中 | `curl -s -m 5 http://100.70.149.123:5270/v1/models` |
 
-缺任何一个都先让用户安装，不要跳过。
-
-插件提供三个 Agent 工具：`create-project`、`lint-project`、`render-project`，以及 Studio UI 实时预览。如果插件未安装或未启用，回退到 CLI 直出模式。
+缺任何一个都先让用户安装或启动，不要跳过。
 
 ## 完整流程
 
@@ -126,14 +194,14 @@ RunLoop.main.run(until: Date(timeIntervalSinceNow: 15))
 SKILL_DIR=$(dirname $(readlink -f SKILL.md 2>/dev/null || echo SKILL.md))
 AUDIO_B64=$(base64 -i "$SKILL_DIR/assets/reference.wav")
 PROMPT_TEXT="我叫葛文浩很高兴认识你我正在使用语音克隆技术测试声音合成效果"
-curl -X POST <tts-api>/v1/audio/speech \
+curl -X POST http://100.70.149.123:5270/v1/audio/speech \
   -H "Content-Type: application/json" \
   -d "{
-    \"model\": \"<model-id>\",
+    \"model\": \"dots.tts-soar\",
     \"input\": \"<要合成的文本>\",
     \"prompt_audio\": \"$AUDIO_B64\",
     \"prompt_text\": \"<参考音频的精确转写>\",
-    \"language\": \"<LANG>\"
+    \"language\": \"ZH\"
   }" \
   -o output.wav
 ```
