@@ -289,7 +289,7 @@ tl.set("#subtitle", { opacity: 1, y: 0 }, <下一段开始时间点>);
 
 渲染前先在 Studio UI 里审查效果，避免反复渲染浪费时间。
 
-#### 4.1 启动预览
+#### 5.1 启动预览
 
 ```
 POST /api/plugins/hanako-hyperframes/api/projects/<projectId>/preview
@@ -297,7 +297,7 @@ POST /api/plugins/hanako-hyperframes/api/projects/<projectId>/preview
 
 这会在后台启动 `hyperframes preview` dev server，并在 Studio UI 页面（`/studio`）中打开项目。
 
-#### 4.2 审查要点
+#### 5.2 审查要点
 
 在 Studio 里拖动时间轴滑块，逐帧检查：
 - **字幕出现时间**：是否和音频段对齐
@@ -307,7 +307,7 @@ POST /api/plugins/hanako-hyperframes/api/projects/<projectId>/preview
 
 发现问题直接修改 HTML，Studio 刷新后立即看到变化，**不用等渲染**。
 
-#### 4.3 Lint 检查
+#### 5.3 Lint 检查
 
 预览确认无误后，渲染前跑一次 lint：
 
@@ -317,8 +317,9 @@ POST /api/plugins/hanako-hyperframes/api/projects/<projectId>/preview
 ```
 
 lint 会检查 composition 结构、字体引用、音频轨道等，提前发现渲染时会报错的问题。
+有 error 必须修复后再继续，warning 可以暂时忽略。
 
-#### 4.4 关闭预览
+#### 5.4 关闭预览
 
 审查完成后关闭预览进程释放资源：
 
@@ -326,9 +327,24 @@ lint 会检查 composition 结构、字体引用、音频轨道等，提前发�
 DELETE /api/plugins/hanako-hyperframes/api/projects/<projectId>/preview
 ```
 
+#### 5.5 确认节点（必须执行）
+
+**渲染前必须征得用户确认。** 完成预览和 lint 后，停下来问用户：
+
+> 视频做好了，preview 已经跑起来了。你要在 Studio 里看一眼，还是直接导出？
+
+判断逻辑：
+- **桌面端（用户在 HanaAgent 前方）**：提示用户侧边栏打开 HyperFrames 预览，等用户说"没问题"或"可以导出"后再渲染
+- **移动端（Bridge / 微信 / 飞书）**：直接问"要预览还是直接导出？"，用户说"导出"就渲染
+- **用户说"直接出""不用看了""跳过预览"**：立即进入渲染，不等预览
+
+不要自作主张渲染。宁可多问一句，也不要在用户还没看的时候生成一个不需要的文件。
+
 ### 第六步：渲染
 
-#### 5.1 插件模式（推荐）
+**只有在第五步确认节点通过后才执行。**
+
+#### 6.1 插件模式（推荐）
 
 ```
 工具：render-project
@@ -342,7 +358,7 @@ DELETE /api/plugins/hanako-hyperframes/api/projects/<projectId>/preview
 
 插件自动完成渲染，输出到项目的 `renders/` 目录，并自动注册为 SessionFile，无需手动 `stage_files`。
 
-#### 5.2 CLI 模式（备选）
+#### 6.2 CLI 模式（备选）
 
 ```bash
 npx hyperframes render --output <output-path>.mp4
@@ -362,7 +378,7 @@ Mac Studio M2 Ultra 上约 10 秒渲染 20 秒视频（6 worker 并行）。
 
 渲染完成后，视频文件必须留在**当前项目工作区**内（插件项目目录或 `hyperframes init` 创建的目录），不要输出到桌面或其他散落位置。
 
-#### 6.1 文件命名
+#### 8.1 文件命名
 
 格式：`日期_主题_版本标记.mp4`
 
@@ -375,7 +391,7 @@ Mac Studio M2 Ultra 上约 10 秒渲染 20 秒视频（6 worker 并行）。
 - **主题**：用中文概括视频内容，3-8 个字
 - **版本标记**：区分同一主题的不同迭代，如首版、字幕修复版、短句拼接版
 
-#### 6.2 工作区 index.md
+#### 8.2 工作区 index.md
 
 每次渲染后，在工作区根目录维护 `index.md`，追加一条记录：
 
@@ -399,7 +415,7 @@ Mac Studio M2 Ultra 上约 10 秒渲染 20 秒视频（6 worker 并行）。
 - **摘要**：写清楚用什么方法做了什么事，包含关键决策和参数
 - **版本说明**：与上一版相比改了什么，已知问题是什么
 
-#### 6.3 迭代时不要删除旧版本
+#### 8.3 迭代时不要删除旧版本
 
 新版本用新文件名渲染，旧版本保留。`index.md` 按时间倒序排列（最新的在最前面），形成完整的版本历史。
 
