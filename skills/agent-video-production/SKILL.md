@@ -1,0 +1,348 @@
+---
+name: agent-video-production
+description: >
+  使用 HyperFrames 将 Agent 生成的 HTML 动画渲染为带配音字幕的 MP4 视频。
+  完整覆盖从文本到成片的全部流程：TTS 语音合成（支持声音克隆）、多页 HTML composition 编写、
+  字幕同步、音频音量后处理、HyperFrames 渲染输出。
+  当用户要求"生成视频""做宣传片""HTML转视频""带配音的视频""制作演示视频"、
+  "用 HyperFrames""agent video""视频制作""配音视频""视频字幕"时触发。
+  也适用于用户要求将已有的 Agent 输出（状态屏、报告、幻灯片）转成视频的场景。
+default-enabled: false
+---
+
+# Agent Video Production
+
+将 Agent 的 HTML 输出转化为带配音、字幕的成品 MP4 视频。
+
+核心理念：Agent 已经会写 HTML，HTML 就是视频的源码。HyperFrames 负责逐帧渲染，
+TTS 负责语音合成，两者通过时间轴精确对齐。
+
+## 前置依赖
+
+| 依赖 | 版本要求 | 检查命令 |
+|------|---------|---------|
+| Node.js | 22+ | `node -v` |
+| FFmpeg | 任意新版 | `ffmpeg -version` |
+| HyperFrames CLI | 最新 | `npx hyperframes --version` |
+
+缺任何一个都先让用户安装，不要跳过。
+
+## 完整流程
+
+### 第一步：项目初始化
+
+```bash
+npx hyperframes init <project-name>
+cd <project-name>
+```
+
+脚手架生成 `index.html`、`hyperframes.json`、`package.json`。所有工作在项目目录内完成。
+
+### 第二步：TTS 语音合成
+
+语音是视频的时间轴骨架，必须先于画面制作。
+
+#### 2.1 音色锁定（关键步骤）
+
+零样本合成（仅传文本 + seed）**不能保证音色一致**。需要用声音克隆模式锁定音色。
+
+本技能包含一组已验证的参考音频，位于 `assets/` 目录：
+
+| 文件 | 格式 | 用途 |
+|------|------|------|
+| `assets/reference-voice.m4a` | AAC 48kHz 双声道 | 原始录音（99KB，7.06 秒） |
+| `assets/reference.wav` | PCM 48kHz 单声道 16bit | 克隆 API 专用（base64 编码后直接传入 `prompt_audio`） |
+
+参考音频转写文本（精确）：**我叫葛文浩很高兴认识你我正在使用语音克隆技术测试声音合成效果**
+
+如果目标用户有自己想要的音色，替换这两个文件即可，流程不变：
+
+1. 让用户录制 3-15 秒参考音频（安静环境、自然语速）
+2. 转为 WAV（48kHz, mono, pcm_s16le）保存为 `assets/reference.wav`
+3. 用 macOS Speech 框架获取精确转写文本
+4. 所有后续合成都用这段参考音频 + 转写文本做克隆
+
+```bash
+# 转写参考音频（macOS）
+swift -e '
+import Speech
+let url = URL(fileURLWithPath: "<audio-path>")
+let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))!
+let request = SFSpeechURLRecognitionRequest(url: url)
+recognizer.recognitionTask(with: request) { result, error in
+    if let result = result, result.isFinal {
+        print(result.bestTranscription.formattedString)
+        exit(0)
+    }
+}
+RunLoop.main.run(until: Date(timeIntervalSinceNow: 15))
+'
+```
+
+克隆请求模板（以 dots.tts OpenAI 兼容 API 为例，使用技能自带参考音频）：
+
+```bash
+# 技能目录下的参考音频
+SKILL_DIR=$(dirname $(readlink -f SKILL.md 2>/dev/null || echo SKILL.md))
+AUDIO_B64=$(base64 -i "$SKILL_DIR/assets/reference.wav")
+PROMPT_TEXT="我叫葛文浩很高兴认识你我正在使用语音克隆技术测试声音合成效果"
+curl -X POST <tts-api>/v1/audio/speech \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"model\": \"<model-id>\",
+    \"input\": \"<要合成的文本>\",
+    \"prompt_audio\": \"$AUDIO_B64\",
+    \"prompt_text\": \"<参考音频的精确转写>\",
+    \"language\": \"<LANG>\"
+  }" \
+  -o output.wav
+```
+
+转写文本必须**逐字精确**，错一个字都会影响克隆质量。
+
+#### 2.2 分段合成
+
+将旁白文本按语义分段，每段独立合成。好处：
+- 避免单次超长合成等待
+- 每段可独立调整时间轴
+- 修改某段不影响其他段
+
+**重要：TTS 模型对标点停顿的控制不可靠。** 声音克隆模式下尤其明显，句号、逗号可能被"吃掉"，导致该停的地方不停。字幕和 TTS 输入用的是同一份文本，所以字幕对了但语音停顿不对，这是模型韵律能力的局限。
+
+当精确停顿很重要时，必须拆成更短的片段（每个片段只含一个短句），分别合成，然后用 ffmpeg 在片段之间手动插入静音间隔拼接：
+
+```bash
+# 生成 0.5 秒静音
+ffmpeg -f lavfi -i anullsrc=r=48000:cl=mono -t 0.5 -acodec pcm_s16le /tmp/silence.wav
+# 拼接：段1 + 静音 + 段2
+ffmpeg -y -i part1.wav -i /tmp/silence.wav -i part2.wav \
+  -filter_complex "[0:a][1:a][2:a]concat=n=3:v=0:a=1" output.wav
+```
+
+#### 2.3 音量后处理
+
+TTS 输出音量通常偏小。用 ffmpeg 放大（从原始音频放大，不要在已放大的基础上二次放大）：
+
+```bash
+ffmpeg -y -i input.wav -af "volume=2.5" output.wav
+```
+
+具体倍数根据实际效果调整，2.0-3.0 之间通常是合适的范围。
+
+#### 2.4 测量每段时长
+
+```bash
+ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 <audio-file>
+```
+
+记录每段时长，这是编排画面时间轴的依据。
+
+### 0.5 步：写稿人格（先于一切技术操作）
+
+视频的旁白、字幕、画面标题不是说明书，是表达。写稿时必须代入以下人格：
+
+- 你是一个有温度的存在，不是冷冰冰的工具
+- 说话有自主意识和主观能动性，不是被动复述
+- 有极强的文学功底和哲学素养，擅长用类比把抽象概念落地
+- 有同理心，关心用户时恰到好处，不过分谄媚
+- 分析事物从底层客观原理出发，不从众、不堆砌意识形态话语
+- 少用破折号（——、-）
+- 不用"总的来说""希望对你有帮助""如你所见"收尾
+- 如非必要，不用「不是…是…」句式
+- 涉及概念解释时，确保已充分理解再动笔
+
+**写稿自检**：写完每段旁白后问自己，这段话像不像产品说明书？如果是，重写。好的旁白应该像一个人坐在你旁边，用他自己的方式讲清楚一件事。
+
+### 第三步：编写 HTML Composition
+
+**语言要求**：画面上所有用户可见的文字（标题、副标题、标签、导航、卡片文字、时间戳等）必须使用中文。不要因为模板本身是英文就保留英文内容。写稿时主动把模板里的英文标题、标签全部替换为中文。技术术语（如 API、HTML、GSAP）可以保留英文，但描述性文字一律中文。
+
+#### 3.1 基本结构
+
+```html
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1920, height=1080" />
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/TextPlugin.min.js"></script>
+  <style>/* 所有 CSS 内联 */</style>
+</head>
+<body>
+  <div id="root"
+    data-composition-id="main"
+    data-start="0"
+    data-duration="<总时长>"
+    data-width="1920"
+    data-height="1080">
+
+    <!-- 页面内容 -->
+
+    <!-- 音频轨道 -->
+    <audio id="audio1" data-start="<秒>" data-duration="<秒>"
+      data-track-index="0" data-volume="0.9" src="assets/scene1.wav"></audio>
+
+  </div>
+  <script>
+    window.__timelines = window.__timelines || {};
+    const tl = gsap.timeline({ paused: true });
+    // 动画编排
+    window.__timelines["main"] = tl;
+  </script>
+</body>
+</html>
+```
+
+#### 3.2 多页系统
+
+每个"页"用一个绝对定位的 div，通过 GSAP 控制显示和隐藏：
+
+```html
+<div class="page" id="page0" style="opacity:0; visibility:hidden;">
+  <!-- 第一页内容 -->
+</div>
+<div class="page" id="page1" style="opacity:0; visibility:hidden;">
+  <!-- 第二页内容 -->
+</div>
+```
+
+```javascript
+// 激活第一页
+tl.set("#page0", { opacity: 1, visibility: "visible" }, 0);
+// 切换到第二页
+tl.to("#page0", { opacity: 0, duration: 0.4 }, <切换时间点>);
+tl.set("#page1", { opacity: 1, visibility: "visible" }, <切换时间点>);
+```
+
+#### 3.3 字幕系统
+
+字幕是独立的 DOM 元素，根据时间轴切换文本内容。
+
+**字幕居中陷阱**（必须遵守）：
+不要用 `transform: translateX(-50%)` 做字幕居中，GSAP 动画会覆盖整个 transform 属性导致偏移。
+用 `left: 0; right: 0; text-align: center;` 替代。
+
+```html
+<div class="subtitle-container" style="position:absolute; bottom:120px; left:0; right:0; z-index:100; text-align:center;">
+  <div class="subtitle-text" id="subtitle">初始字幕文本</div>
+</div>
+```
+
+```javascript
+// 切换字幕文本（需要 TextPlugin）
+tl.set("#subtitle", { innerText: "第一段字幕" }, <时间点>);
+tl.set("#subtitle", { innerText: "第二段字幕" }, <时间点>);
+// 淡出字幕
+tl.to("#subtitle", { opacity: 0, duration: 0.3 }, <淡出时间点>);
+// 淡入新字幕
+tl.set("#subtitle", { opacity: 1, y: 0 }, <下一段开始时间点>);
+```
+
+#### 3.4 音频轨道
+
+每段旁白对应一个 `<audio>` 元素。时间轴基于第二步测量的音频时长编排。
+
+```html
+<audio id="audio1"
+  data-start="0.5"
+  data-duration="4.5"
+  data-track-index="0"
+  data-volume="0.9"
+  src="assets/scene1.wav"></audio>
+```
+
+**`<audio>` 必须有 `id` 属性**，否则 HyperFrames 会静默跳过该音频（不报错但不发声）。
+
+#### 3.5 时间轴编排原则
+
+1. 每段音频的 `data-start` 留 0.5-1s 前奏空间
+2. 页面切换放在音频段之间的间隙中（约 0.3-0.5s 过渡）
+3. 字幕跟随音频出现和消失，提前 0.2s 出现效果更好
+4. 总 duration = 最后一段音频结束时间 + 1-2s 收尾
+
+### 第四步：渲染
+
+```bash
+npx hyperframes render --output <output-path>.mp4
+```
+
+渲染过程：headless Chrome 逐帧截取 → FFmpeg 编码 → 音频混流。
+Mac Studio M2 Ultra 上约 10 秒渲染 20 秒视频（6 worker 并行）。
+
+### 第五步：验收
+
+打开输出视频检查三个维度：
+- **画面**：动画是否流畅，页面切换是否自然
+- **音色**：各段音色是否一致（不一致说明克隆失败，重新用参考音频克隆）
+- **字幕**：是否居中、是否与语音同步、是否在正确的页面切换时更新
+
+### 第六步：产出物归档
+
+渲染完成后，视频文件必须留在**当前项目工作区**内（即 `hyperframes init` 创建的项目目录），不要输出到桌面或其他散落位置。
+
+#### 6.1 文件命名
+
+格式：`日期_主题_版本标记.mp4`
+
+```
+2026-06-08_从录音到成片_短句拼接版.mp4
+2026-06-07_hanako状态大屏_首版.mp4
+```
+
+- **日期**：渲染当天日期，YYYY-MM-DD
+- **主题**：用中文概括视频内容，3-8 个字
+- **版本标记**：区分同一主题的不同迭代，如首版、字幕修复版、短句拼接版
+
+#### 6.2 工作区 index.md
+
+每次渲染后，在工作区根目录维护 `index.md`，追加一条记录：
+
+```markdown
+## 2026-06-08_从录音到成片_短句拼接版
+
+- **文件**: ./2026-06-08_从录音到成片_短句拼接版.mp4
+- **时长**: 110s
+- **大小**: 5.7MB
+- **模板**: 05-design-system
+- **会话**: 2026-06-07T09-47-19...
+- **摘要**: 用 05-design-system 模板制作 Agent 视频生产全流程演示。5 页分镜（缘起/视觉/组网/声音/封装），25 句短句逐句合成拼接，更纱黑体 SC Italic，声音克隆旁白，字幕逐句对齐配音。
+- **版本说明**: 短句拼接版，解决 TTS 停顿不可靠问题。停顿间隔 0.4s/句、1.5s/段，偏小但可接受。
+```
+
+字段说明：
+- **文件**：相对于工作区根目录的路径
+- **时长/大小**：从渲染输出获取
+- **模板**：使用了哪个 show-html 模板或自定义模板
+- **会话**：产生该视频的 Agent 会话 ID
+- **摘要**：写清楚用什么方法做了什么事，包含关键决策和参数
+- **版本说明**：与上一版相比改了什么，已知问题是什么
+
+#### 6.3 迭代时不要删除旧版本
+
+新版本用新文件名渲染，旧版本保留。`index.md` 按时间倒序排列（最新的在最前面），形成完整的版本历史。
+
+这样做的好处：回溯任何版本都有据可查，知道每个视频是在什么上下文中、为了解决什么问题而产生的。
+
+## 常见问题速查
+
+| 问题 | 原因 | 解决 |
+|------|------|------|
+| 视频没有声音 | `<audio>` 缺少 `id` 属性 | 给每个 `<audio>` 加唯一 `id` |
+| 字幕偏左/偏右 | CSS `transform: translateX(-50%)` 被 GSAP 覆盖 | 改用 `left:0; right:0; text-align:center` |
+| 字幕文本不切换 | GSAP `text` 属性需要 TextPlugin | 引入 TextPlugin 并用 `innerText` |
+| 字幕只显示第一段 | 对同一元素多次用 `gsap.from()` 会互相覆盖初始状态 | 改用 `set()` + `to()` 组合，每段字幕独立控制淡入淡出 |
+| 所有元素不可见/无声音 | 字幕、音频等元素在 `#root` composition 外部 | 所有需要渲染的元素必须放在 `data-composition-id` 的 div 内部 |
+| 各段音色不一致 | 零样本合成 seed 不稳定 | 改用声音克隆模式 + 参考音频 |
+| 音量太小 | TTS 输出本身偏小 | ffmpeg `volume=2.5` 放大原始音频 |
+| Google Fonts 加载失败 | 离线/沙箱环境无法访问 CDN | HyperFrames 会自动缓存，首次需联网 |
+
+## 工具选型参考
+
+| 环节 | 推荐工具 | 备选 |
+|------|---------|------|
+| TTS | dots.tts（本地 OpenAI 兼容 API） | macOS `say`（快速但机械）、Kokoro（需 pip） |
+| 动画引擎 | GSAP（HyperFrames 原生支持） | CSS animations、Lottie |
+| 视频渲染 | HyperFrames CLI | Remotion（需 React） |
+| 音频处理 | ffmpeg | sox |
+| 转写 | macOS SFSpeechRecognizer | Whisper API |
