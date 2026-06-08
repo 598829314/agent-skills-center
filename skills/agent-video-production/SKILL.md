@@ -414,9 +414,14 @@ Mac Studio M2 Ultra 上约 10 秒渲染 20 秒视频（6 worker 并行）。
 | 字幕文本不切换 | GSAP `text` 属性需要 TextPlugin | 引入 TextPlugin 并用 `innerText` |
 | 字幕只显示第一段 | 对同一元素多次用 `gsap.from()` 会互相覆盖初始状态 | 改用 `set()` + `to()` 组合，每段字幕独立控制淡入淡出 |
 | 所有元素不可见/无声音 | 字幕、音频等元素在 `#root` composition 外部 | 所有需要渲染的元素必须放在 `data-composition-id` 的 div 内部 |
+| lint 报 root_missing_composition_id | 导航栏等固定元素放在 `#root` 外面 | 把所有可见元素（包括 nav-ribbon）移入 `#root` 内部 |
 | 各段音色不一致 | 零样本合成 seed 不稳定 | 改用声音克隆模式 + 参考音频 |
+| TTS 停顿不可靠 | 模型韵律控制弱，克隆模式下更明显 | 拆短句逐句合成，ffmpeg 静音间隔拼接 |
 | 音量太小 | TTS 输出本身偏小 | ffmpeg `volume=2.5` 放大原始音频 |
 | Google Fonts 加载失败 | 离线/沙箱环境无法访问 CDN | HyperFrames 会自动缓存，首次需联网 |
+| CSS 变量字体名无法解析 | HyperFrames 不认识 `var(--font-body)` 等 | 用本地 woff2 + `@font-face` + 直接写死 `font-family` |
+| 得意黑字形窄长与正文不搭 | 得意黑是窄体设计，和宋体/黑体混排违和 | 换用更纱黑体 SC Italic，字形比例更协调 |
+| 插件 Studio Export 产物不进 outputs | Studio Export 走 HyperFrames 原生流程，不触发插件 addOutput | 手动维护 index.md 归档，或在 Agent 中调用 render-project 工具 |
 
 ## 工具选型参考
 
