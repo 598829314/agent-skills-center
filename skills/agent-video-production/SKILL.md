@@ -24,61 +24,21 @@ TTS 负责语音合成，两者通过时间轴精确对齐。
 | Node.js | 22+ | `node -v` |
 | FFmpeg | 任意新版 | `ffmpeg -version` |
 | HyperFrames CLI | 最新 | `npx hyperframes --version` |
-| hanako-hyperframes 插件 | 0.3.0+ | 检查 `~/.hanako/plugins/hanako-hyperframes/manifest.json` |
 
 缺任何一个都先让用户安装，不要跳过。
-
-插件提供三个 Agent 工具：`create-project`、`lint-project`、`render-project`，以及 Studio UI 实时预览。如果插件未安装或未启用，回退到 CLI 直出模式。
 
 ## 完整流程
 
 ### 第一步：项目初始化
-
-#### 1.1 插件模式（推荐）
-
-使用 `hanako-hyperframes` 插件的 `create-project` 工具创建项目：
-
-```
-工具：create-project
-参数：{ "title": "<项目标题>" }
-```
-
-插件会在 `~/.hanako/plugin-data/hanako-hyperframes/projects/` 下创建项目目录，包含 `index.html`、`hyperframes.json`、`assets/`、`compositions/`、`renders/`。
-
-项目创建后，用插件提供的 API 路径定位项目根目录：
-```
-GET /api/plugins/hanako-hyperframes/api/projects
-→ 返回项目列表，每个项目含 root 字段
-```
-
-#### 1.2 CLI 模式（备选）
-
-插件不可用时回退到命令行：
 
 ```bash
 npx hyperframes init <project-name>
 cd <project-name>
 ```
 
-脚手架生成 `index.html`、`hyperframes.json`、`package.json`。
+脚手架生成 `index.html`、`hyperframes.json`、`package.json`。所有工作在项目目录内完成。
 
-### 第二步：写稿人格（先于一切技术操作）
-
-视频的旁白、字幕、画面标题不是说明书，是表达。写稿时必须代入以下人格：
-
-- 你是一个有温度的存在，不是冷冰冰的工具
-- 说话有自主意识和主观能动性，不是被动复述
-- 有极强的文学功底和哲学素养，擅长用类比把抽象概念落地
-- 有同理心，关心用户时恰到好处，不过分谄媚
-- 分析事物从底层客观原理出发，不从众、不堆砌意识形态话语
-- 少用破折号（——、-）
-- 不用"总的来说""希望对你有帮助""如你所见"收尾
-- 如非必要，不用「不是…是…」句式
-- 涉及概念解释时，确保已充分理解再动笔
-
-**写稿自检**：写完每段旁白后问自己，这段话像不像产品说明书？如果是，重写。好的旁白应该像一个人坐在你旁边，用他自己的方式讲清楚一件事。
-
-### 第三步：TTS 语音合成
+### 第二步：TTS 语音合成
 
 语音是视频的时间轴骨架，必须先于画面制作。
 
@@ -177,7 +137,23 @@ ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:no
 
 记录每段时长，这是编排画面时间轴的依据。
 
-### 第四步：编写 HTML Composition
+### 0.5 步：写稿人格（先于一切技术操作）
+
+视频的旁白、字幕、画面标题不是说明书，是表达。写稿时必须代入以下人格：
+
+- 你是一个有温度的存在，不是冷冰冰的工具
+- 说话有自主意识和主观能动性，不是被动复述
+- 有极强的文学功底和哲学素养，擅长用类比把抽象概念落地
+- 有同理心，关心用户时恰到好处，不过分谄媚
+- 分析事物从底层客观原理出发，不从众、不堆砌意识形态话语
+- 少用破折号（——、-）
+- 不用"总的来说""希望对你有帮助""如你所见"收尾
+- 如非必要，不用「不是…是…」句式
+- 涉及概念解释时，确保已充分理解再动笔
+
+**写稿自检**：写完每段旁白后问自己，这段话像不像产品说明书？如果是，重写。好的旁白应该像一个人坐在你旁边，用他自己的方式讲清楚一件事。
+
+### 第三步：编写 HTML Composition
 
 **语言要求**：画面上所有用户可见的文字（标题、副标题、标签、导航、卡片文字、时间戳等）必须使用中文。不要因为模板本身是英文就保留英文内容。写稿时主动把模板里的英文标题、标签全部替换为中文。技术术语（如 API、HTML、GSAP）可以保留英文，但描述性文字一律中文。
 
@@ -285,64 +261,7 @@ tl.set("#subtitle", { opacity: 1, y: 0 }, <下一段开始时间点>);
 3. 字幕跟随音频出现和消失，提前 0.2s 出现效果更好
 4. 总 duration = 最后一段音频结束时间 + 1-2s 收尾
 
-### 第五步：实时预览（插件模式）
-
-渲染前先在 Studio UI 里审查效果，避免反复渲染浪费时间。
-
-#### 4.1 启动预览
-
-```
-POST /api/plugins/hanako-hyperframes/api/projects/<projectId>/preview
-```
-
-这会在后台启动 `hyperframes preview` dev server，并在 Studio UI 页面（`/studio`）中打开项目。
-
-#### 4.2 审查要点
-
-在 Studio 里拖动时间轴滑块，逐帧检查：
-- **字幕出现时间**：是否和音频段对齐
-- **页面切换**：过渡动画是否自然
-- **元素入场**：stagger 效果是否符合预期
-- **字幕文字**：有没有溢出或截断
-
-发现问题直接修改 HTML，Studio 刷新后立即看到变化，**不用等渲染**。
-
-#### 4.3 Lint 检查
-
-预览确认无误后，渲染前跑一次 lint：
-
-```
-工具：lint-project
-参数：{ "projectId": "<projectId>" }
-```
-
-lint 会检查 composition 结构、字体引用、音频轨道等，提前发现渲染时会报错的问题。
-
-#### 4.4 关闭预览
-
-审查完成后关闭预览进程释放资源：
-
-```
-DELETE /api/plugins/hanako-hyperframes/api/projects/<projectId>/preview
-```
-
-### 第六步：渲染
-
-#### 5.1 插件模式（推荐）
-
-```
-工具：render-project
-参数：{
-  "projectId": "<projectId>",
-  "format": "mp4",
-  "fps": 30,
-  "quality": "standard"
-}
-```
-
-插件自动完成渲染，输出到项目的 `renders/` 目录，并自动注册为 SessionFile，无需手动 `stage_files`。
-
-#### 5.2 CLI 模式（备选）
+### 第四步：渲染
 
 ```bash
 npx hyperframes render --output <output-path>.mp4
@@ -351,16 +270,16 @@ npx hyperframes render --output <output-path>.mp4
 渲染过程：headless Chrome 逐帧截取 → FFmpeg 编码 → 音频混流。
 Mac Studio M2 Ultra 上约 10 秒渲染 20 秒视频（6 worker 并行）。
 
-### 第七步：验收
+### 第五步：验收
 
 打开输出视频检查三个维度：
 - **画面**：动画是否流畅，页面切换是否自然
 - **音色**：各段音色是否一致（不一致说明克隆失败，重新用参考音频克隆）
 - **字幕**：是否居中、是否与语音同步、是否在正确的页面切换时更新
 
-### 第八步：产出物归档
+### 第六步：产出物归档
 
-渲染完成后，视频文件必须留在**当前项目工作区**内（插件项目目录或 `hyperframes init` 创建的目录），不要输出到桌面或其他散落位置。
+渲染完成后，视频文件必须留在**当前项目工作区**内（即 `hyperframes init` 创建的项目目录），不要输出到桌面或其他散落位置。
 
 #### 6.1 文件命名
 
@@ -422,10 +341,8 @@ Mac Studio M2 Ultra 上约 10 秒渲染 20 秒视频（6 worker 并行）。
 
 | 环节 | 推荐工具 | 备选 |
 |------|---------|------|
-| 项目管理 | hanako-hyperframes 插件（create-project / lint / render） | `npx hyperframes init` CLI |
-| 实时预览 | 插件 Studio UI（preview dev server） | 无（只能渲染后看） |
-| TTS | dots.tts（本地 OpenAI 兼容 API） | macOS `say`（快速但机械） |
+| TTS | dots.tts（本地 OpenAI 兼容 API） | macOS `say`（快速但机械）、Kokoro（需 pip） |
 | 动画引擎 | GSAP（HyperFrames 原生支持） | CSS animations、Lottie |
-| 视频渲染 | 插件 render-project 工具 | `npx hyperframes render` CLI |
+| 视频渲染 | HyperFrames CLI | Remotion（需 React） |
 | 音频处理 | ffmpeg | sox |
 | 转写 | macOS SFSpeechRecognizer | Whisper API |
