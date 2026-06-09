@@ -1,0 +1,24 @@
+{
+  "feishu": {
+    "base_token": "填写飞书 base_token",
+    "table_id": "填写飞书投稿表 table_id",
+    "app_id": "lark-cli app_id",
+    "note": "lark-cli 使用 keychain 存储凭证，无需在此填密码"
+  },
+  "rmtpt": {
+    "gengwenhao": {
+      "username": "gengwenhao",
+      "password": "填写密码"
+    },
+    "maxiaoxia": {
+      "username": "maxiaoxia",
+      "password": "填写密码"
+    },
+    "url": "https://rmtpt.sgxy.sgcc.com.cn:20443/"
+  },
+  "chrome": {
+    "port_gengwenhao": 9333,
+    "port_maxiaoxia": 9334,
+    "chrome_path": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+  }
+}

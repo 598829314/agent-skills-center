@@ -1,0 +1,10 @@
+# 敏感配置
+**/accounts.json
+*.enc
+
+# Python
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store
